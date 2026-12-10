@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Copyright (C) 2025 Advanced Micro Devices, Inc. All rights reserved.
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -18,18 +19,26 @@
 # SOFTWARE.
 
 
-# Use a verified ROCm PyTorch image as base
-ARG BASE_IMAGE=ghcr.io/amdresearch/auplc-base:latest
+# CI passes the base resolved from projects/course-base-major.txt.
+ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
 # Copy related rocm notebooks into the docker
-COPY ./course_data /opt/workspace/DL
-COPY data/ /opt/workspace/DL/data
+COPY . /opt/workspace/DL
 
+# Match the kernel names stored in the course notebooks.
 USER root
+RUN python3 -m ipykernel install --prefix=/usr/local --name dl_env \
+        --display-name "Python (dl_env)" \
+    && python3 -m ipykernel install --prefix=/usr/local --name rocm-py312 \
+        --display-name "Python (ROCm)"
+
+# imageio: DL11 assembles the GAN training progress GIF
+RUN pip3 install --no-cache-dir imageio
 
 RUN cd /opt/workspace/DL/data/FashionMNIST && bash ./download_data.sh
 
 
 RUN chown -R jovyan:1000 /opt/workspace
 USER jovyan
+WORKDIR /opt/workspace/DL

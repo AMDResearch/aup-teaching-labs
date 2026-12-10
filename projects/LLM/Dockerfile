@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Copyright (C) 2025 Advanced Micro Devices, Inc. All rights reserved.
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -17,8 +18,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Use a verified ROCm PyTorch image as base
-ARG BASE_IMAGE=ghcr.io/amdresearch/auplc-base:latest
+# CI passes the base resolved from projects/course-base-major.txt.
+ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
 # IMPORTANT: base image ends with USER jovyan. pip install as jovyan silently
@@ -28,34 +29,38 @@ USER root
 
 # Install course-specific packages system-wide
 RUN pip3 install --no-cache-dir \
-    transformers \    
-    datasets>=2.14.0 \
-    tokenizers>=0.15.0 \
-    accelerate>=0.25.0 \
-    evaluate>=0.4.0 \
+    transformers \
+    "datasets>=2.14.0" \
+    "tokenizers>=0.15.0" \
+    "accelerate>=0.25.0" \
+    "evaluate>=0.4.0" \
     # Parameter-efficient fine-tuning for L8 and L10
-    peft>=0.7.0 \
+    "peft>=0.7.0" \
     # Text processing and NLP utilities
-    sentencepiece>=0.1.99 \
-    protobuf>=3.20.0 \
+    "sentencepiece>=0.1.99" \
+    "protobuf>=3.20.0" \
     # Visualization
-    seaborn>=0.11.0 \
-    plotly>=5.0.0 \
-    kaleido>=0.2.1 \
+    "seaborn>=0.11.0" \
+    "plotly>=5.0.0" \
+    "kaleido>=0.2.1" \
     # Graph visualization for L3 neural network fundamentals
-    torchviz>=0.0.2 \
-    graphviz>=0.20.1 \
+    "torchviz>=0.0.2" \
+    "graphviz>=0.20.1" \
     # Image processing
-    Pillow>=8.3.0 \
-    imageio>=2.9.0 \
+    "Pillow>=8.3.0" \
+    "imageio>=2.9.0" \
     # Additional dependencies for advanced features
-    requests>=2.28.0 \
-    typing-extensions>=4.4.0
+    "requests>=2.28.0" \
+    "typing-extensions>=4.4.0"
+
+# Match the kernel name stored in the course notebooks.
+RUN python3 -m ipykernel install --prefix=/usr/local --name llm \
+    --display-name "Python (llm)"
 
 USER root
 
 # Copy related rocm notebooks into the docker
-COPY ./course_data /opt/workspace/LLM
+COPY . /opt/workspace/LLM
 
 # Datasets and pretrained weights are loaded at runtime via Hugging Face Hub
 # (e.g. load_dataset, from_pretrained) into the default HF cache — not baked into the image.

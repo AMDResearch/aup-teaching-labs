@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Copyright (C) 2025 Advanced Micro Devices, Inc. All rights reserved.
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -17,7 +18,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-ARG BASE_IMAGE=ghcr.io/amdresearch/auplc-base:latest
+# CI passes the base resolved from projects/course-base-major.txt.
+ARG BASE_IMAGE
 ARG LLAMA_CPP_REF=8e7f22b67ef4667b4ddd50230771287f328cfb3f
 FROM ubuntu:24.04 AS llama-builder
 
@@ -32,8 +34,10 @@ RUN git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git /src/
       -DGGML_VULKAN=ON \
       -DGGML_NATIVE=OFF \
       -DLLAMA_CURL=OFF \
+      -DLLAMA_BUILD_UI=OFF \
+      -DLLAMA_USE_PREBUILT_UI=OFF \
       -DBUILD_SHARED_LIBS=OFF && \
-    cmake --build /src/llama.cpp/build --target llama-server --parallel
+    cmake --build /src/llama.cpp/build --target llama-server --parallel "$(nproc)"
 
 FROM ${BASE_IMAGE}
 
