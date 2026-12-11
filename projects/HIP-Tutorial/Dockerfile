@@ -1,3 +1,4 @@
+# check=skip=InvalidDefaultArgInFrom
 # Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -17,7 +18,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-ARG BASE_IMAGE=ghcr.io/amdresearch/auplc-base:latest
+# CI passes the base resolved from projects/course-base-major.txt.
+ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
 ARG HIP_TUTORIAL_REPO=https://github.com/AMDResearch/introduction_to_hip
@@ -40,7 +42,7 @@ RUN find /opt/workspace/HIP-Tutorial -name submit.sh -delete
 RUN find /opt/workspace/HIP-Tutorial -name Makefile -exec sed -i "s/gfx90a/${HIP_OFFLOAD_ARCHS}/" {} +
 
 # Copy the tutorial notebook(s)
-COPY ./course_data /opt/workspace/HIP-Tutorial
+COPY . /opt/workspace/HIP-Tutorial
 
 RUN chown -R jovyan:1000 /opt/workspace
 USER jovyan
