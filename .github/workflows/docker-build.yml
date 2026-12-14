@@ -1,0 +1,162 @@
+# Copyright (C) 2025 Advanced Micro Devices, Inc. All rights reserved.
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Build Course Images
+
+# Builds changed courses to check pull requests. Nothing is pushed: AUP Learning
+# Cloud publishes course images from its aup-teaching-labs submodule.
+on:
+  pull_request:
+    paths:
+      - 'projects/**'
+      - '.github/build-config.json'
+      - '.github/workflows/docker-build.yml'
+      - '.github/workflows/build-course.yml'
+      - '.gitattributes'
+  workflow_dispatch:
+    inputs:
+      all-gpu-targets:
+        description: Build every GPU target instead of only the default one
+        type: boolean
+        default: false
+      course:
+        description: Build only this course name from build-config.json (empty builds all)
+        type: string
+        default: ''
+      base-image-ref:
+        description: Rerun on this full base reference or digest (from a past job summary) instead of projects/course-base-major.txt; set gpu-target to the target it was built for
+        type: string
+        default: ''
+      gpu-target:
+        description: Build only this GPU target (empty builds the default target, or all with all-gpu-targets)
+        type: string
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Select changed courses
+    runs-on: ubuntu-latest
+    outputs:
+      courses: ${{ steps.config.outputs.courses }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Load config and detect changes
+        id: config
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          ALL_GPU_TARGETS: ${{ inputs.all-gpu-targets }}
+          COURSE: ${{ inputs.course }}
+          BASE_IMAGE_REF: ${{ inputs.base-image-ref }}
+          GPU_TARGET: ${{ inputs.gpu-target }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          config = json.loads(Path('.github/build-config.json').read_text())
+          courses = config['courses']
+          # Manual runs build every course; pull requests build changed courses.
+          if os.environ['EVENT_NAME'] == 'pull_request':
+              head = os.environ['PR_HEAD']
+              base = subprocess.check_output([
+                  'git', 'merge-base', os.environ['PR_BASE'], head
+              ], text=True).strip()
+              paths = subprocess.check_output([
+                  'git', 'diff', '--no-renames', '--name-only', '-z', base, head
+              ]).decode().split('\0')
+              shared = {
+                  'projects/course-base-major.txt',
+                  '.github/build-config.json',
+                  '.github/workflows/docker-build.yml',
+                  '.github/workflows/build-course.yml',
+                  '.gitattributes',
+              }
+              if not shared.intersection(paths):
+                  courses = [course for course in courses if any(
+                      path.startswith(course['context'].rstrip('/') + '/')
+                      for path in paths
+                  )]
+          elif os.environ.get('COURSE'):
+              courses = [course for course in courses if course['name'] == os.environ['COURSE']]
+              if not courses:
+                  raise SystemExit(f"Unknown course: {os.environ['COURSE']}")
+
+          # Course CI checks that the course builds; LC builds and publishes
+          # every target. Build all targets only when asked on a manual run.
+          # A rerun on a fixed base reference covers one target, so the job
+          # name, tags and cache match the target the base was built for.
+          targets = [t['name'] for t in config['gpu_targets']]
+          target = os.environ.get('GPU_TARGET')
+          if target:
+              if target not in targets:
+                  raise SystemExit(f'Unknown GPU target: {target}')
+              targets = [target]
+          elif os.environ.get('ALL_GPU_TARGETS') != 'true' or os.environ.get('BASE_IMAGE_REF'):
+              targets = [config['default_gpu_target']]
+
+          # A course with "cpu": true builds only the cpu target. Courses that
+          # do not set base_image build on auplc-base, or auplc-default for cpu.
+          for course in courses:
+              cpu = course.get('cpu') is True
+              course.setdefault('base_image', 'ghcr.io/amdresearch/auplc-default' if cpu
+                                else 'ghcr.io/amdresearch/auplc-base')
+              course['build_targets'] = ['cpu'] if cpu else targets
+              course['default_target'] = 'cpu' if cpu else config['default_gpu_target']
+
+          outputs = {
+              'courses': json.dumps(courses, separators=(',', ':')),
+          }
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              for key, value in outputs.items():
+                  print(f'{key}={value}', file=output)
+          PY
+
+  build-courses:
+    name: Build ${{ matrix.course.name }}
+    needs: changes
+    if: needs.changes.outputs.courses != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        course: ${{ fromJSON(needs.changes.outputs.courses) }}
+    uses: ./.github/workflows/build-course.yml
+    with:
+      context: ${{ matrix.course.context }}
+      image-name: ${{ matrix.course.image }}
+      base-image: ${{ matrix.course.base_image }}
+      gpu-targets: ${{ toJSON(matrix.course.build_targets) }}
+      default-gpu-target: ${{ matrix.course.default_target }}
+      push: false
+      disk-cleanup: ${{ matrix.course.disk_cleanup == true }}
+      base-image-ref: ${{ inputs.base-image-ref || '' }}
