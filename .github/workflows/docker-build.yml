@@ -77,15 +77,23 @@ jobs:
           COURSE: ${{ inputs.course }}
           BASE_IMAGE_REF: ${{ inputs.base-image-ref }}
           GPU_TARGET: ${{ inputs.gpu-target }}
+          LC_CONFIG_URL: https://raw.githubusercontent.com/AMDResearch/aup-learning-cloud/develop/.github/build-config.json
         run: |
           python3 - <<'PY'
           import json
           import os
           import subprocess
+          import urllib.request
           from pathlib import Path
 
           config = json.loads(Path('.github/build-config.json').read_text())
           courses = config['courses']
+          # GPU targets are defined once, with the base images, in AUP Learning
+          # Cloud. A course lists targets it cannot run on in exclude_gpu_targets.
+          with urllib.request.urlopen(os.environ['LC_CONFIG_URL'], timeout=30) as response:
+              lc_config = json.load(response)
+          all_targets = [t['name'] for t in lc_config['gpu_targets']]
+          default_target = lc_config['default_gpu_target']
           # Manual runs build every course; pull requests build changed courses.
           if os.environ['EVENT_NAME'] == 'pull_request':
               head = os.environ['PR_HEAD']
@@ -116,23 +124,34 @@ jobs:
           # every target. Build all targets only when asked on a manual run.
           # A rerun on a fixed base reference covers one target, so the job
           # name, tags and cache match the target the base was built for.
-          targets = [t['name'] for t in config['gpu_targets']]
+          targets = all_targets
           target = os.environ.get('GPU_TARGET')
           if target:
               if target not in targets:
                   raise SystemExit(f'Unknown GPU target: {target}')
               targets = [target]
           elif os.environ.get('ALL_GPU_TARGETS') != 'true' or os.environ.get('BASE_IMAGE_REF'):
-              targets = [config['default_gpu_target']]
+              targets = [default_target]
 
           # A course with "cpu": true builds only the cpu target. Courses that
           # do not set base_image build on auplc-base, or auplc-default for cpu.
           for course in courses:
+              excluded = course.get('exclude_gpu_targets', [])
+              if not isinstance(excluded, list) or not all(isinstance(t, str) for t in excluded):
+                  raise SystemExit(f"{course['name']}: exclude_gpu_targets must be a list of GPU target names")
+              unknown = sorted(set(excluded) - set(all_targets))
+              if unknown:
+                  raise SystemExit(f"{course['name']}: exclude_gpu_targets names unknown GPU targets {unknown}")
+              if default_target in excluded:
+                  raise SystemExit(f"{course['name']}: exclude_gpu_targets cannot exclude the default GPU target {default_target}")
               cpu = course.get('cpu') is True
               course.setdefault('base_image', 'ghcr.io/amdresearch/auplc-default' if cpu
                                 else 'ghcr.io/amdresearch/auplc-base')
-              course['build_targets'] = ['cpu'] if cpu else targets
-              course['default_target'] = 'cpu' if cpu else config['default_gpu_target']
+              course['build_targets'] = ['cpu'] if cpu else [t for t in targets if t not in excluded]
+              course['default_target'] = 'cpu' if cpu else default_target
+
+          # A course that excludes every selected target has nothing to build.
+          courses = [course for course in courses if course['build_targets']]
 
           outputs = {
               'courses': json.dumps(courses, separators=(',', ':')),
